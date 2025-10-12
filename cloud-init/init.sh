@@ -35,7 +35,7 @@ deb http://deb.debian.org/debian bookworm-backports main contrib
 #deb-src http://deb.debian.org/debian bookworm-backports main contrib
 EOF
   apt update -y && apt upgrade -y
-  apt install curl wget bash-completion emacs-nox git less screen nftables vnstat xz-utils net-tools dnsutils mtr unzip iperf3 jq nethogs iftop lsof sudo systemd-timesyncd certbot python3-certbot-nginx -y
+  apt install curl wget bash-completion git less screen nftables vnstat xz-utils net-tools dnsutils mtr unzip iperf3 jq nethogs iftop lsof sudo systemd-timesyncd certbot python3-certbot-nginx libnginx-mod-stream -y
   coloredEcho $GREEN " 初始化完成"
 }
 
