@@ -150,7 +150,8 @@ optimizing_system() {
   sed -i '/net.core.default_qdisc/d' /etc/sysctl.conf
   sed -i '/net.ipv4.tcp_congestion_control/d' /etc/sysctl.conf
 
-  echo "net.ipv4.tcp_retries2 = 8
+  echo "net.mptcp.enabled = 1
+net.ipv4.tcp_retries2 = 8
 net.ipv4.tcp_slow_start_after_idle = 0
 recv_window_client = 67108864
 fs.file-max = 1000000
