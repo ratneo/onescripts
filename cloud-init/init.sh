@@ -1,6 +1,8 @@
 #!/bin/bash
-# Init script. Initialize for debian bullseye with proper apt source and prepare the tools
+# Init script for Debian 12 (Bookworm): configure APT sources and base tooling
 # Author: ratneo<https://yezim.com>
+
+export DEBIAN_FRONTEND=noninteractive
 
 RED="\033[31m"      # Error message
 GREEN="\033[32m"    # Success message
@@ -13,29 +15,67 @@ coloredEcho() {
 }
 
 checkRoot() {
-  result=$(id | awk '{print $1}')
-  if [[ $result != "uid=0(root)" ]]; then
+  if [[ "${EUID}" -ne 0 ]]; then
     coloredEcho $RED " 请以root身份执行该脚本"
     exit 1
   fi
 }
 
+checkOS() {
+  if [[ ! -r /etc/os-release ]]; then
+    coloredEcho $RED " 无法识别操作系统（缺少 /etc/os-release）"
+    exit 1
+  fi
+
+  # shellcheck disable=SC1091
+  source /etc/os-release
+  if [[ "${ID:-}" != "debian" || "${VERSION_CODENAME:-}" != "bookworm" ]]; then
+    coloredEcho $RED " 该脚本仅支持 Debian 12 (bookworm)，当前系统: ${PRETTY_NAME:-unknown}"
+    exit 1
+  fi
+}
+
 apt_source() {
-  cat > /etc/apt/sources.list<<-EOF
-deb http://deb.debian.org/debian bookworm main contrib
-#deb-src http://deb.debian.org/debian bookworm main contrib
+  # Ensure CA bundle exists before switching APT URIs to HTTPS
+  if [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    apt-get update
+    apt-get install -y ca-certificates
+  fi
 
-deb http://deb.debian.org/debian-security/ bookworm-security main contrib
-#deb-src http://deb.debian.org/debian-security/ bookworm-security main contrib
+  mkdir -p /etc/apt/sources.list.d
 
-deb http://deb.debian.org/debian bookworm-updates main contrib
-#deb-src http://deb.debian.org/debian bookworm-updates main contrib
-
-deb http://deb.debian.org/debian bookworm-backports main contrib
-#deb-src http://deb.debian.org/debian bookworm-backports main contrib
+  # Backup and neutralize legacy /etc/apt/sources.list to prevent duplicate source warnings
+  if [[ -s /etc/apt/sources.list ]]; then
+    if [[ ! -e /etc/apt/sources.list.bak ]]; then
+      cp -a /etc/apt/sources.list /etc/apt/sources.list.bak
+    fi
+    cat > /etc/apt/sources.list <<-'EOF'
+# Modernized to DEB822 format in /etc/apt/sources.list.d/debian.sources
 EOF
-  apt update -y && apt upgrade -y
-  apt install curl wget bash-completion git less screen nftables vnstat xz-utils net-tools dnsutils mtr unzip iperf3 jq nethogs iftop lsof sudo systemd-timesyncd certbot python3-certbot-nginx libnginx-mod-stream -y
+  fi
+
+  # Backup existing debian.sources once in /etc/apt/ to avoid sources.list.d/ extension notices
+  if [[ -f /etc/apt/sources.list.d/debian.sources && ! -e /etc/apt/debian.sources.bak ]]; then
+    cp -a /etc/apt/sources.list.d/debian.sources /etc/apt/debian.sources.bak
+  fi
+
+  cat > /etc/apt/sources.list.d/debian.sources <<-'EOF'
+Types: deb
+URIs: https://deb.debian.org/debian
+Suites: bookworm bookworm-updates bookworm-backports
+Components: main contrib non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://deb.debian.org/debian-security
+Suites: bookworm-security
+Components: main contrib non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+
+  apt-get update
+  apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+  apt-get install -y ca-certificates curl wget bash-completion git less screen nftables vnstat xz-utils net-tools dnsutils mtr unzip iperf3 jq nethogs iftop lsof sudo systemd-timesyncd certbot python3-certbot-nginx libnginx-mod-stream
   coloredEcho $GREEN " 初始化完成"
 }
 
@@ -144,6 +184,7 @@ EOF
 }
 
 checkRoot
+checkOS
 apt_source
 fail2ban_install
 ssh_key_install
