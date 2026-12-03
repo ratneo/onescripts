@@ -29,7 +29,7 @@ A personal collection of one-click Bash scripts and operational notes for provis
 
 > [!WARNING]
 > **Review scripts before running in production.** Several scripts contain opinionated or personal defaults:
-> - `cloud-init/init.sh` overwrites `/etc/apt/sources.list` with Debian Bookworm sources, installs SSH public keys from GitHub user `wesleywxie`, changes the SSH port to **`30022`**, configures Fail2Ban with `nftables` for port `30022`, and locks `/etc/resolv.conf` with `chattr +i` after setting up SmartDNS.
+> - `cloud-init/init.sh` configures Debian 12 (Bookworm) DEB822 HTTPS APT sources (`/etc/apt/sources.list.d/debian.sources`), installs SSH public keys from GitHub user `wesleywxie`, changes the SSH port to **`30022`**, configures Fail2Ban with `nftables` for port `30022`, and configures `systemd-resolved` with DNS over TLS (Cloudflare + Google).
 > - `cloud-init/network.sh` clears existing `/etc/sysctl.d/*.conf` and `/etc/sysctl.conf` files before applying BBR + FQ and kernel tuning parameters.
 > - Fork the repository or download and inspect scripts locally before execution if you need different SSH keys, ports, or package versions.
 
@@ -39,7 +39,7 @@ A personal collection of one-click Bash scripts and operational notes for provis
 onescripts/
 ├── cloud-init/              # Server initialization, Fail2Ban, and BBR/sysctl tuning
 │   ├── README.md            # Locale, timezone, cloud kernel, and swap notes
-│   ├── init.sh              # Base packages, APT sources, SSH hardening, Fail2Ban, SmartDNS
+│   ├── init.sh              # Base packages, APT sources, SSH hardening, Fail2Ban, systemd-resolved (DoT)
 │   ├── network.sh           # BBR + FQ, sysctl/ulimit optimization, rc.local persistence
 │   └── fail2ban.sh          # Standalone Fail2Ban + nftables setup
 ├── gfw/                     # Proxy servers and traffic relay installers
@@ -62,11 +62,11 @@ onescripts/
 
 ### 1. Cloud-Init & System Tuning (`cloud-init/`)
 
-Automates initial VM setup, SSH/Fail2Ban hardening, DNS over HTTPS (SmartDNS), and TCP congestion control (`bbr` + `fq`). See [cloud-init/README.md](cloud-init/README.md) for locale, timezone, cloud kernel, and swap snippets.
+Automates initial VM setup, SSH/Fail2Ban hardening, DNS over TLS (`systemd-resolved`), and TCP congestion control (`bbr` + `fq`). See [cloud-init/README.md](cloud-init/README.md) for locale, timezone, cloud kernel, and swap snippets.
 
 | Script | Description |
 | --- | --- |
-| [`init.sh`](cloud-init/init.sh) | Configures Debian Bookworm APT sources, installs common admin/network tools, sets up Fail2Ban (`nftables`), installs SSH keys & moves SSH to port `30022`, and deploys SmartDNS (Cloudflare + Google DoH). |
+| [`init.sh`](cloud-init/init.sh) | Configures Debian Bookworm DEB822 APT sources, installs common admin/network tools, sets up Fail2Ban (`nftables`), installs SSH keys & moves SSH to port `30022`, and configures `systemd-resolved` (Cloudflare + Google DoT). |
 | [`network.sh`](cloud-init/network.sh) | Enables BBR + FQ, tunes TCP/UDP buffers & MPTCP in `sysctl`, raises `nofile`/`nproc` limits, and persists settings via `rc-local.service`. |
 | [`fail2ban.sh`](cloud-init/fail2ban.sh) | Standalone Fail2Ban + `nftables` setup protecting `sshd` on port `30022` (`maxretry=3`, `bantime=48h`). |
 
@@ -132,7 +132,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ratneo/onescripts/main/test/ch
 | Service | Systemd Unit | Configuration File |
 | --- | --- | --- |
 | Fail2Ban | `fail2ban.service` | `/etc/fail2ban/jail.local`, `/etc/nftables/fail2ban.conf` |
-| SmartDNS | `smartdns.service` | `/etc/smartdns/smartdns.conf` |
+| systemd-resolved | `systemd-resolved.service` | `/etc/systemd/resolved.conf.d/99-dot.conf` |
 | Xray | `xray.service` | `/usr/local/etc/xray/config.json` |
 | sing-box | `sbox.service` | `/opt/singbox/config.json` |
 | Hysteria v2 | `hysteria.service` | `/opt/hysteria/config.yaml` |

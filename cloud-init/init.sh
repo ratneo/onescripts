@@ -3,6 +3,7 @@
 # Author: ratneo<https://yezim.com>
 
 export DEBIAN_FRONTEND=noninteractive
+DOT_MODE="${DOT_MODE:-yes}"
 
 RED="\033[31m"      # Error message
 GREEN="\033[32m"    # Success message
@@ -147,40 +148,56 @@ ssh_key_install() {
   coloredEcho $GREEN " SSH Key 安装完成"
 }
 
-cloudflare_doh_install() {
-  bash <(curl -sL https://github.com/wikihost-opensource/centos-init/raw/main/network/dns-over-https/cloudflare.sh)
-  rm wikihost_cloudflare_doh_install.log
-  chattr +i /etc/resolv.conf
-  coloredEcho $GREEN " Cloudflare-DOH 安装完成"
-}
+write_resolved_conf() {
+  local dot_mode="$1"
 
-dnscrypt_proxy_install() {
-  apt install dnscrypt-proxy
-  sudo sed -i "s/server_names = \['cloudflare'\]/server_names = \['cloudflare', 'google'\]/" /etc/dnscrypt-proxy/dnscrypt-proxy.toml
-  echo "nameserver 127.0.2.1" | sudo tee /etc/resolv.conf
-  chattr +i /etc/resolv.conf
-  systemctl restart dnscrypt-proxy
-  coloredEcho $GREEN " dnscrypt-proxy 安装完成"
-}
-
-smartdns_install() {
-  wget -O smartdns-debian-all.deb "https://github.com/pymumu/smartdns/releases/download/Release43/smartdns.1.2023.08.11-1937.x86-debian-all.deb"
-  dpkg -i smartdns-debian-all.deb && rm smartdns-debian-all.deb
-  sudo sed -i "s/bind \[::\]:53/bind 127.0.0.1:53/" /etc/smartdns/smartdns.conf
-
-  cat >> /etc/smartdns/smartdns.conf <<-EOF
-
-# Cloudflare DoH
-server-https https://1.1.1.1/dns-query
-# Google DoH
-server-https https://8.8.4.4/dns-query
-
+  mkdir -p /etc/systemd/resolved.conf.d
+  cat > /etc/systemd/resolved.conf.d/99-dot.conf <<-EOF
+[Resolve]
+DNS=
+DNS=1.1.1.1#cloudflare-dns.com 8.8.8.8#dns.google
+FallbackDNS=
+FallbackDNS=1.0.0.1#cloudflare-dns.com 8.8.4.4#dns.google
+Domains=
+Domains=~.
+DNSOverTLS=${dot_mode}
+DNSSEC=no
+LLMNR=no
+MulticastDNS=no
+Cache=yes
+DNSStubListener=yes
 EOF
-  echo "nameserver 127.0.0.1" | sudo tee /etc/resolv.conf
-  chattr +i /etc/resolv.conf
-  systemctl restart smartdns
-  systemctl enable smartdns
-  coloredEcho $GREEN " smartdns 安装完成"
+}
+
+systemd_resolved_install() {
+  if [[ "${DOT_MODE}" != "yes" && "${DOT_MODE}" != "opportunistic" ]]; then
+    coloredEcho $RED " 无效的 DOT_MODE=${DOT_MODE}，仅支持 yes 或 opportunistic"
+    exit 1
+  fi
+
+  apt-get install -y systemd-resolved
+
+  local active_dot_mode="${DOT_MODE}"
+  write_resolved_conf "${active_dot_mode}"
+  systemctl enable systemd-resolved
+  systemctl restart systemd-resolved
+
+  if ! resolvectl query --cache=no deb.debian.org >/dev/null 2>&1; then
+    if [[ "${active_dot_mode}" == "yes" ]]; then
+      coloredEcho $YELLOW " DoT 严格模式 (TCP 853) 解析失败，降级为 opportunistic 模式..."
+      active_dot_mode="opportunistic"
+      write_resolved_conf "${active_dot_mode}"
+      systemctl restart systemd-resolved
+    fi
+
+    if ! resolvectl query --cache=no deb.debian.org >/dev/null 2>&1; then
+      coloredEcho $RED " systemd-resolved 解析校验失败，中止切换 /etc/resolv.conf"
+      exit 1
+    fi
+  fi
+
+  ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+  coloredEcho $GREEN " systemd-resolved (DNSOverTLS=${active_dot_mode}) 配置完成"
 }
 
 checkRoot
@@ -188,8 +205,6 @@ checkOS
 apt_source
 fail2ban_install
 ssh_key_install
-#cloudflare_doh_install
-#dnscrypt_proxy_install
-smartdns_install
+systemd_resolved_install
 
 coloredEcho $GREEN " 系统初始化完成，有些安装配置重启后生效"
