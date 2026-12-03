@@ -1,48 +1,41 @@
-  #!/bin/bash
-  # Install fail2ban with nftables
-  # Author: ratneo<https://yezim.com>
-  apt install fail2ban -y
-  systemctl enable --now fail2ban
-  
-  mkdir -p /etc/nftables/
-  
-  # Configure nftables for fail2ban, nftables is the default for Debian 11+
-  cat > /etc/nftables/fail2ban.conf <<-EOF
-#!/usr/sbin/nft -f
-table ip fail2ban {
-        chain input {
-                type filter hook input priority 100;
-        }
-}
-EOF
+#!/bin/bash
+# Install and configure Fail2Ban with systemd backend and native nftables on Debian 12
+# Author: ratneo<https://yezim.com>
 
-  echo "include \"/etc/nftables/fail2ban.conf\"" >> /etc/nftables.conf
-  nft -f /etc/nftables/fail2ban.conf
+export DEBIAN_FRONTEND=noninteractive
+SSH_PORT="${SSH_PORT:-30022}"
 
-  cat > /etc/fail2ban/action.d/nftables-common.local <<-EOF
-[Init]
-# Definition of the table used
-nftables_family = ip
-nftables_table  = fail2ban
-# Drop packets 
-blocktype       = drop
-# Remove nftables prefix. Set names are limited to 15 char so we want them all
-nftables_set_prefix =
-EOF
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "请以root身份执行该脚本" >&2
+  exit 1
+fi
 
-  cat > /etc/fail2ban/jail.local <<-EOF
+if [[ ! "${SSH_PORT}" =~ ^[0-9]+$ ]] || (( SSH_PORT < 1 || SSH_PORT > 65535 )); then
+  echo "无效的 SSH_PORT=${SSH_PORT}，端口范围必须为 1-65535" >&2
+  exit 1
+fi
+
+apt-get update
+apt-get install -y fail2ban python3-systemd nftables
+
+cat > /etc/fail2ban/jail.local <<-EOF
 [sshd]
 enabled   = true
 mode      = aggressive
+
 bantime   = 48h
 findtime  = 48h
 maxretry  = 3
-port    = 30022
-logpath = /var/log/auth.log
-banaction = nftables-multiport
-chain     = input
+
+port      = ${SSH_PORT}
+backend   = systemd
+banaction = nftables[type=multiport, blocktype=drop]
 EOF
 
+systemctl enable --now fail2ban
+systemctl restart fail2ban
 
-
-  fail2ban-client restart
+if ! fail2ban-client status sshd >/dev/null 2>&1; then
+  echo "Fail2Ban sshd jail 启动校验失败" >&2
+  exit 1
+fi

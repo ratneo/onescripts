@@ -131,7 +131,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ratneo/onescripts/main/test/ch
 
 | Service | Systemd Unit | Configuration File |
 | --- | --- | --- |
-| Fail2Ban | `fail2ban.service` | `/etc/fail2ban/jail.local`, `/etc/nftables/fail2ban.conf` |
+| Fail2Ban | `fail2ban.service` | `/etc/fail2ban/jail.local` |
 | systemd-resolved | `systemd-resolved.service` | `/etc/systemd/resolved.conf.d/99-dot.conf` |
 | Xray | `xray.service` | `/usr/local/etc/xray/config.json` |
 | sing-box | `sbox.service` | `/opt/singbox/config.json` |

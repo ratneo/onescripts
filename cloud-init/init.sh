@@ -4,6 +4,9 @@
 
 export DEBIAN_FRONTEND=noninteractive
 DOT_MODE="${DOT_MODE:-yes}"
+SSH_PORT="${SSH_PORT:-30022}"
+SSH_GITHUB_USER="${SSH_GITHUB_USER:-wesleywxie}"
+SSH_PUBKEY="${SSH_PUBKEY:-}"
 
 RED="\033[31m"      # Error message
 GREEN="\033[32m"    # Success message
@@ -80,37 +83,16 @@ EOF
   coloredEcho $GREEN " 初始化完成"
 }
 
-fail2ban_install() {
-  apt install fail2ban -y
-  systemctl enable --now fail2ban
-  
-  mkdir -p /etc/nftables/
-  
-  # Configure nftables for fail2ban, nftables is the default for Debian 11+
-  cat > /etc/nftables/fail2ban.conf <<-EOF
-#!/usr/sbin/nft -f
-table ip fail2ban {
-        chain input {
-                type filter hook input priority 100;
-        }
+validate_ssh_port() {
+  if [[ ! "${SSH_PORT}" =~ ^[0-9]+$ ]] || (( SSH_PORT < 1 || SSH_PORT > 65535 )); then
+    coloredEcho $RED " 无效的 SSH_PORT=${SSH_PORT}，端口范围必须为 1-65535"
+    exit 1
+  fi
 }
-EOF
 
-  echo "include \"/etc/nftables/fail2ban.conf\"" >> /etc/nftables.conf
-  nft -f /etc/nftables/fail2ban.conf
-
-  cat > /etc/fail2ban/action.d/nftables-common.local <<-EOF
-[Init]
-# Definition of the table used
-nftables_family = ip
-nftables_table  = fail2ban
-
-# Drop packets 
-blocktype       = drop
-
-# Remove nftables prefix. Set names are limited to 15 char so we want them all
-nftables_set_prefix =
-EOF
+fail2ban_install() {
+  validate_ssh_port
+  apt-get install -y fail2ban python3-systemd nftables
 
   cat > /etc/fail2ban/jail.local <<-EOF
 [sshd]
@@ -121,31 +103,95 @@ bantime   = 48h
 findtime  = 48h
 maxretry  = 3
 
-port    = 30022
-logpath = /var/log/auth.log
-
-banaction = nftables-multiport
-chain     = input
+port      = ${SSH_PORT}
+backend   = systemd
+banaction = nftables[type=multiport, blocktype=drop]
 EOF
 
+  systemctl enable --now fail2ban
+  systemctl restart fail2ban
 
-
-  fail2ban-client restart
+  if ! fail2ban-client status sshd >/dev/null 2>&1; then
+    coloredEcho $RED " Fail2Ban sshd jail 启动校验失败"
+    exit 1
+  fi
   coloredEcho $GREEN " Fail2Ban 安装完成"
 }
 
 ssh_key_install() {
-  wget --no-check-certificate https://raw.githubusercontent.com/wesleywxie/SSHKEY_Installer/master/key.sh
-  bash key.sh wesleywxie
+  validate_ssh_port
 
-  sed -i "/#Port 22/c Port 30022" /etc/ssh/sshd_config
-  sed -i "/Port 22/c Port 30022" /etc/ssh/sshd_config
-  service sshd restart
-  service ssh restart
-  systemctl restart sshd
+  local tmp_keys valid_keys line
+  tmp_keys="$(mktemp)"
+  valid_keys="$(mktemp)"
+
+  if [[ -n "${SSH_PUBKEY}" ]]; then
+    printf '%s\n' "${SSH_PUBKEY}" > "${tmp_keys}"
+  else
+    if ! curl -fsSL "https://github.com/${SSH_GITHUB_USER}.keys" -o "${tmp_keys}"; then
+      rm -f "${tmp_keys}" "${valid_keys}"
+      coloredEcho $RED " 从 GitHub 获取用户 ${SSH_GITHUB_USER} 的 SSH 公钥失败，已中止 SSH 加固以防锁死"
+      exit 1
+    fi
+  fi
+
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    if ssh-keygen -lf /dev/stdin <<< "${line}" >/dev/null 2>&1; then
+      printf '%s\n' "${line}" >> "${valid_keys}"
+    fi
+  done < "${tmp_keys}"
+
+  if [[ ! -s "${valid_keys}" ]]; then
+    rm -f "${tmp_keys}" "${valid_keys}"
+    coloredEcho $RED " 未获取到合法的 SSH 公钥，已中止 SSH 加固以防锁死"
+    exit 1
+  fi
+
+  mkdir -p /root/.ssh
+  chmod 700 /root/.ssh
+  touch /root/.ssh/authorized_keys
+  chmod 600 /root/.ssh/authorized_keys
+
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    if ! grep -Fqx "${line}" /root/.ssh/authorized_keys; then
+      printf '%s\n' "${line}" >> /root/.ssh/authorized_keys
+    fi
+  done < "${valid_keys}"
+
+  rm -f "${tmp_keys}" "${valid_keys}"
+
+  mkdir -p /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/00-hardening.conf <<-EOF
+Port ${SSH_PORT}
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+PermitEmptyPasswords no
+X11Forwarding no
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+EOF
+
+  if ! sshd -t; then
+    rm -f /etc/ssh/sshd_config.d/00-hardening.conf
+    coloredEcho $RED " sshd 配置语法校验失败，已回滚 00-hardening.conf"
+    exit 1
+  fi
+
+  # Comment out active Port directives in main sshd_config so sshd only listens on SSH_PORT
+  sed -i 's/^[[:space:]]*Port[[:space:]]/#&/' /etc/ssh/sshd_config
+
+  if ! sshd -t; then
+    coloredEcho $RED " sshd 配置最终校验失败，请手动检查 /etc/ssh/sshd_config"
+    exit 1
+  fi
+
   systemctl restart ssh
-  
-  coloredEcho $GREEN " SSH Key 安装完成"
+  coloredEcho $GREEN " SSH 安全加固完成 (Port ${SSH_PORT})"
 }
 
 write_resolved_conf() {
@@ -203,8 +249,8 @@ systemd_resolved_install() {
 checkRoot
 checkOS
 apt_source
-fail2ban_install
 ssh_key_install
+fail2ban_install
 systemd_resolved_install
 
 coloredEcho $GREEN " 系统初始化完成，有些安装配置重启后生效"
